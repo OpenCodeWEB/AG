@@ -57,32 +57,30 @@ jobs:
           cd worker && npm ci
 
       # -----------------------------------------------------------------------
-      #  Step 4 — Pre-Mutation Backup Snapshot
+      #  Step 4 — Pre-Mutation Backup Snapshot (DISABLED — was creating 15k+ branches)
       # -----------------------------------------------------------------------
-      - name: Establish Pre-Mutation Backup Snapshot
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TIMESTAMP=$(date +'%Y%m%d-%H%M%S')
-          RESTORE_BRANCH="backup/opencode-ag-${TIMESTAMP}"
-          echo "Creating backup snapshot branch: ${RESTORE_BRANCH}"
-
-          git config user.name "ABsUP"
-          git config user.email "ABsUP@users.noreply.github.com"
-
-          # Create backup branch at current HEAD
-          git branch "${RESTORE_BRANCH}"
-          git push origin "${RESTORE_BRANCH}"
-
-          # Record snapshot in ledger
-          mkdir -p OpenCodeWEBsPRD
-          cat >> OpenCodeWEBsPRD/ToDo.md <<-EOF
-
-          ### Snapshot Ledger
-          - **Branch:** \`${RESTORE_BRANCH}\`
-          - **Date:** $(date)
-          - **Commit:** ${{ github.sha }}
-          EOF
+      # DISABLED per user request 2026-08-27: excessive backup rate (1 per push, 2s interval)
+      # caused 15k+ backup branches org-wide, polluting branch UI. Manual backup via
+      # org-sync -Push is sufficient. To re-enable, use single rolling branch:
+      #   RESTORE_BRANCH="backup/opencode-ag" && git push -f origin HEAD:${RESTORE_BRANCH}
+      # - name: Establish Pre-Mutation Backup Snapshot
+      #   env:
+      #     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      #   run: |
+      #     TIMESTAMP=$(date +'%Y%m%d-%H%M%S')
+      #     RESTORE_BRANCH="backup/opencode-ag-${TIMESTAMP}"
+      #     echo "Creating backup snapshot branch: ${RESTORE_BRANCH}"
+      #     git config user.name "ABsUP"
+      #     git config user.email "ABsUP@users.noreply.github.com"
+      #     git branch "${RESTORE_BRANCH}"
+      #     git push origin "${RESTORE_BRANCH}"
+      #     mkdir -p OpenCodeWEBsPRD
+      #     cat >> OpenCodeWEBsPRD/ToDo.md <<-EOF
+      #     ### Snapshot Ledger
+      #     - **Branch:** \`${RESTORE_BRANCH}\`
+      #     - **Date:** $(date)
+      #     - **Commit:** ${{ github.sha }}
+      #     EOF
 
       # -----------------------------------------------------------------------
       #  Step 5 — Build & TypeScript Verification
