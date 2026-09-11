@@ -4,9 +4,14 @@
  * Creates safe restore points before any code mutation.
  *
  * Policy (repo-wide): for every repository, backups are always stored as a
- * new branch pointing at the `main` branch HEAD inside the SAME repository.
+ * new branch pointing at the default branch HEAD inside the SAME repository.
  * Separate backup repositories are NEVER created.
+ *
+ * Anti-spam policy (2026-09-08): to stop excessive `backup/*` branch buildup
+ * - DEDUPE: if a backup already points at the same HEAD SHA, reuse it (no new branch)
+ * - RETENTION: keep at most MAX_BACKUPS newest backups per repo, delete older ones
  */
+export const MAX_BACKUPS = 5;
 export interface BackupResult {
   type: "branch";
   name: string;
@@ -65,15 +70,33 @@ async function createBackupBranch(
   const refData = (await refResp.json()) as { object: { sha: string } };
   const sha = refData.object.sha;
 
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "User-Agent": "OpenCodeWEB/1.0",
+  };
+
+  // DEDUPE: list existing backup branches; reuse one already pointing at this SHA
+  const existing = await listBackupBranches(token, owner, repo);
+  for (const b of existing) {
+    if (b.sha === sha) {
+      return {
+        type: "branch",
+        name: b.name,
+        url: `https://github.com/${owner}/${repo}/tree/${encodeURIComponent(b.name)}`,
+        sha,
+        timestamp,
+      };
+    }
+  }
+
   // Create new branch from that SHA
   const branchResp = await githubFetch(
     `${GITHUB_API}/repos/${owner}/${repo}/git/refs`,
     {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...headers,
         "Content-Type": "application/json",
-        "User-Agent": "OpenCodeWEB/1.0",
       },
       body: JSON.stringify({
         ref: `refs/heads/${branchName}`,
@@ -86,6 +109,23 @@ async function createBackupBranch(
     throw new Error(`Branch creation failed: ${branchResp.status}`);
   }
 
+  // RETENTION: keep newest MAX_BACKUPS, delete the rest (fire-and-forget)
+  try {
+    const all = [...existing.map((b) => b.name), branchName];
+    if (all.length > MAX_BACKUPS) {
+      const sorted = [...all].sort();
+      const stale = sorted.slice(0, all.length - MAX_BACKUPS);
+      for (const name of stale) {
+        await githubFetch(
+          `${GITHUB_API}/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(name).replace(/%2F/g, "/")}`,
+          { method: "DELETE", headers },
+        );
+      }
+    }
+  } catch {
+    /* retention is best-effort */
+  }
+
   return {
     type: "branch",
     name: branchName,
@@ -93,6 +133,41 @@ async function createBackupBranch(
     sha,
     timestamp,
   };
+}
+
+/**
+ * List existing `backup/opencode-*` branches with their HEAD SHAs.
+ */
+async function listBackupBranches(
+  token: string,
+  owner: string,
+  repo: string,
+): Promise<Array<{ name: string; sha: string }>> {
+  const out: Array<{ name: string; sha: string }> = [];
+  let page = 1;
+  for (;;) {
+    const resp = await githubFetch(
+      `${GITHUB_API}/repos/${owner}/${repo}/branches?per_page=100&page=${page}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "User-Agent": "OpenCodeWEB/1.0",
+        },
+      },
+    );
+    if (!resp.ok) break;
+    const branches = (await resp.json()) as Array<{ name: string; commit: { sha: string } }>;
+    if (!Array.isArray(branches) || branches.length === 0) break;
+    for (const b of branches) {
+      if (b.name.startsWith("backup/opencode-")) {
+        out.push({ name: b.name, sha: b.commit.sha });
+      }
+    }
+    if (branches.length < 100) break;
+    page += 1;
+    if (page > 100) break;
+  }
+  return out;
 }
 
 /**
