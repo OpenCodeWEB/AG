@@ -156,7 +156,10 @@ async function listBackupBranches(
       },
     );
     if (!resp.ok) break;
-    const branches = (await resp.json()) as Array<{ name: string; commit: { sha: string } }>;
+    const branches = (await resp.json()) as Array<{
+      name: string;
+      commit: { sha: string };
+    }>;
     if (!Array.isArray(branches) || branches.length === 0) break;
     for (const b of branches) {
       if (b.name.startsWith("backup/opencode-")) {
